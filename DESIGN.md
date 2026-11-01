@@ -1,7 +1,7 @@
 # YASGM (Yet Another Save Game Manager) — Design Document
 
 > **Living document.** Updated whenever a decision is made or the plan changes.
-> Last updated: 2026-10-19
+> Last updated: 2026-11-01
 
 ## Vision
 
@@ -37,6 +37,16 @@ Steam games only; no Proton/CrossOver on Mac in scope).
 | D19 | Steam Deck Gaming Mode UI | **Decky Loader plugin is a v1.0 release blocker** (decided 2026-10-19; previously "v2, later"). Gaming Mode is where Deck users live — a desktop-mode-only GUI doesn't count as SteamOS support. |
 | D20 | Auto-update | **Required for v1.0** (2026-10-19). Desktop (Windows/macOS): **`tauri-plugin-updater`** — supersedes the earlier `self_update`-crate plan, since the shipped artifact is now the Tauri app with the CLI as a bundled sidecar (one update replaces both). SteamOS: **in-plugin self-update** from GitHub Releases, since the plugin is sideloaded (D21). See [Auto-update](#auto-update). |
 | D21 | SteamOS distribution | **Decided 2026-10-19: sideloaded, personal use — not submitted to the Decky store.** The Decky plugin zip is published on GitHub Releases and installed via Decky's developer-mode "Install from URL"/zip. It *bundles* a statically linked musl `yasgm` binary in `bin/` and runs the watch daemon as a child of the plugin backend. Updates: **in-plugin self-update** from GitHub Releases (Decky's store-based updater doesn't apply off-store). No Flatpak for v1.0. |
+| D22 | Audience | **Personal tool** (2026-11-01 interview): just the owner's devices. No onboarding, store listings or support burden; polish where it matters to the owner. |
+| D23 | Meaning of 1.0 | **Feature set + stability**: 1.0 = the roadmap milestones below are done, a written test matrix passes once on real devices, then 3–4 weeks of normal play across Deck / Mac / Windows PC / ROG Ally with no lost progress, wrong restores or manual fixing. |
+| D24 | Devices | Steam Deck (Decky), Mac, Windows PC, **ROG Ally on Windows + Steam** (new). The Ally uses the Windows desktop app, made controller-friendly. |
+| D25 | macOS signing | **Skipped** (supersedes D16 again): personal use, right-click → Open once is fine. Step 9 leaves the 1.0 plan. |
+| D26 | Conflicts | Stay **automatic** (D5 as clarified 2026-10-21: newer saves win, the other pinned, a notification). No ask-first mode. |
+| D27 | Encryption | **None** — the owner's own cloud account is private enough. |
+| D28 | Providers | **Google Drive before 1.0**, as a second provider. Dropbox / WebDAV / S3 not planned. |
+| D29 | Game sources | Steam + **GOG Galaxy and Epic (Windows)** + **Heroic (Deck/Linux)** + **emulators**: known emulators and EmuDeck layouts detected automatically, **saves and save states** synced. Unknown games stay **hidden by default** (an Ignored filter shows them). |
+| D30 | Manual fixes | A game's save folder can be **picked in the UI** (writes the local override per OS); per-game **exclude** patterns for files/folders. No upstream PCGamingWiki submission flow. |
+| D31 | Working mode | Owner is **hands-on**: plans reviewed before work. Commits on master; pushes and **releases only when the owner asks**. Device testing: the steamac VM, SSH to Windows (owner enables OpenSSH), and hand-run checklists on the real Deck/Ally. |
 
 ## Open questions
 
@@ -1207,6 +1217,68 @@ Python `main.py`.
   Linux/SteamOS hardware for real validation, but scaffolding, the musl
   build, the `--json` additions to the CLI, and the frontend can be built
   and unit-tested on the dev machine first.
+
+## Roadmap to 1.0 — from the 2026-11-01 interview
+
+Order follows the owner's priority, **reliability first** (D23). Each
+milestone is planned in detail with the owner before work starts (D31).
+Supersedes the remaining steps of the 2026-10-19 release plan below (6 is
+M1, 7 is done, 9 is dropped by D25).
+
+**M1 — Reliability and visibility (first).**
+- A written **test matrix** (`docs/test-matrix.md`): cross-device sync,
+  offline/online, conflicts both ways, sleep mid-sync, Proton paths,
+  Windows↔Deck restore, plugin update/rollback, daemon restarts, account
+  switch. Each row says where it runs: unit test, fake machines, steamac VM,
+  Windows over SSH, or by hand (checklist).
+- **Activity log** on every device: the daemon's sync events persisted to
+  disk (today an in-memory ring of 100), shown as a readable history in the
+  desktop app and the Deck panel (what synced, from which device, conflicts,
+  errors).
+- **Desktop notifications** (Windows toasts, macOS) for the same events the
+  Deck toasts — the owner chose log + notifications for diagnostics.
+- Validation passes: steamac VM in Gaming Mode; Windows PC and Ally over
+  SSH (updater, `taskkill` stop path, locks, autostart, tray); real Deck by
+  checklist. Fix what they find.
+
+**M2 — Clarity in the game list (desktop + Deck).**
+- Per game at a glance: **last activity** (when, from which device, whether
+  this device is current) and **problems** (conflict pinned, offline
+  backup pending, cross-OS mismatch, save folder gone). One status per
+  game computed in the CLI's JSON, so both UIs agree.
+- **Filter by status** (syncing / backup only / ignored / problems / cloud
+  only) and **sorting** (name, last played, last synced, size). Unknown
+  games hidden unless the Ignored filter is on (D29).
+- **Controller-friendly desktop app** for the Ally: gamepad navigation,
+  larger layout on small screens.
+
+**M3 — Fixing save locations by hand (D30).**
+- "Choose save folder…" on a game: browse, YASGM writes the per-OS
+  override; also for games without any known location (from the Ignored
+  filter).
+- Per-game **exclude** patterns (files/folders inside the save location).
+
+**M4 — More game sources (D29).** Needs a design step first: the cloud
+namespace is per Steam account (D4) and keyed by Steam app id, and
+non-Steam games have neither. Then:
+- GOG Galaxy + Epic on Windows; Heroic on the Deck (Wine/Proton prefixes
+  it manages). The Ludusavi manifest has GOG ids and names to match on.
+- Emulators: RetroArch, standalone (Dolphin, PCSX2, DuckStation, PPSSPP…),
+  Switch/3DS-type emulators; EmuDeck's standard layout detected on Deck and
+  Windows so paths map across devices automatically; saves **and** states.
+- Custom folders only where no known layout exists.
+
+**M5 — Google Drive provider (D28).** App-data or dedicated-folder scope,
+device-code sign-in for the Deck like OneDrive, conditional writes
+(Drive has revision ids / ETags for this).
+
+**M6 — Handheld integration on the Ally.** Research spike first:
+Handheld Companion and Armoury Crate SE, as far as known, have no plugin
+API, so integration may be limited to a library entry that opens the
+controller UI and native notifications. Report options before building.
+
+**Then:** test matrix passes on real devices → 3–4 weeks of normal use →
+1.0 (D23).
 
 ## Release plan (v1.0) — reviewed 2026-10-19
 

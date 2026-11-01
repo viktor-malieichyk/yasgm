@@ -61,7 +61,7 @@ dir `yasgm/`, manifest/icons/cloud-games cache in the cache dir `yasgm/`.
 ## Build, test, run
 
 ```
-cargo build && cargo test                  # CLI (64 tests; keep them passing)
+cargo build && cargo test                  # CLI (83 tests; keep them passing)
 cd ui && npm run tauri dev                 # desktop app (builds the sidecar first)
 bash ui/scripts/build-sidecar.sh           # refresh the sidecar + target/debug copy after CLI-only changes
 scripts/build-linux.sh [x86_64|aarch64]    # static musl CLI (cargo-zigbuild + zig 0.17)
@@ -72,7 +72,7 @@ scripts/version.sh [<ver> | --check v<ver>]   # one version across 5 files
 
 `.github/workflows/release.yml`: tag `v<ver>` → draft release, macOS
 (aarch64 + x86_64) and Windows NSIS via tauri-action with updater
-signatures + `latest.json`, Decky zip, then publish. **Written, never run.**
+signatures + `latest.json`, Decky zip (signed), then publish. First run: v0.2.0.
 
 Testing on SteamOS: the `steamac` VM on the dev Mac (`ssh -p 2222
 steamos@127.0.0.1`, user `steamos`, aarch64) — see DESIGN.md "Test
@@ -88,7 +88,7 @@ plugin is still unverified.
   **Push or tag only when the owner asks.**
 - **Never read or print signing secrets.** For signed builds only run
   `source ~/.tauri/yasgm-signing.env`. GitHub secrets
-  (`TAURI_SIGNING_PRIVATE_KEY`, `…_PASSWORD`) are set by the owner. sudo on
+  (`TAURI_SIGNING_PRIVATE_KEY`, `…_PASSWORD`) are set (by the owner). sudo on
   the VM is run by the owner.
 - Non-destructive is a hard rule (D14): never overwrite/delete local saves
   without snapshotting first; conflicts keep both (D5).
@@ -116,32 +116,23 @@ plugin is still unverified.
 - Release builds of the desktop updater reject non-https feeds; test the
   updater with a `--debug` build of the *old* version.
 
-## Current state (2026-10-22) and what's next
+## Current state (2026-11-01) and what's next
 
-Done: v1.0 steps 1–5 and 8, plus the 2026-10-21 code review (DESIGN.md
-"Code review 2026-10-21": conflict rules, offline backups, per-game errors,
-periodic cloud check, conditional index writes, OneDrive retries, desktop
-CSP, signed plugin updates, `main.rs` split, clippy clean).
+Released: **v0.2.0** (2026-10-21; desktop macOS/Windows + signed Deck
+plugin, published by `.github/workflows/release.yml`). The Deck runs it;
+the wrong-account saves were moved into `57948699` and the old account's
+folder is gone.
+
+Next: the **Roadmap to 1.0** in DESIGN.md (from the owner's 2026-11-01
+interview, decisions D22–D31): M1 reliability + activity log +
+notifications → M2 game-list clarity + controller-friendly UI → M3 pick
+save folders / excludes → M4 GOG/Epic/Heroic + emulators → M5 Google
+Drive → M6 Ally handheld integration; then test matrix + 3–4 weeks of use.
+Plan each milestone with the owner before starting (D31). macOS signing is
+dropped (D25).
 
 Testing aids: `cargo test` (83 tests, incl. two-machine sync scenarios in
 `sync.rs`); `yasgm selftest` (real OneDrive round trip, cleans up);
 `scripts/fake-machines.sh` (fake HOMEs + made-up game + local-folder cloud
 for end-to-end runs, incl. daemons; `YASGM_CLOUD_CHECK_SECS` shortens the
 cloud check).
-
-Open:
-1. Owner installs the latest signed `dist/yasgm-decky-0.1.0.zip` on the
-   Deck, then run `yasgm move-account 1291627233` (no `--keep-source`) to
-   finish moving saves uploaded under the wrong Steam account into
-   `57948699` and delete the originals.
-2. Step 6 — SteamOS validation in Gaming Mode (toasts, status card, icons,
-   progress bar, update/rollback incl. signature check, frozen-game
-   recovery, machine name, Proton paths, Windows↔Deck restore, sleep
-   mid-sync).
-3. Step 7 — first release run (deferred by the owner; needs the secrets).
-4. Step 9 — macOS signing + notarization (needs the owner's Apple credentials).
-5. Windows verification on hardware (updater install, `taskkill` stop, locks).
-6. The tray "Open YASGM" click is untested.
-
-Post-1.0: Flathub GUI on SteamOS, Linux tray, more providers, GOG/Epic,
-Windows code signing.
