@@ -47,8 +47,11 @@ impl Provider for LocalFolderProvider {
         crate::fsutil::write_atomic(&dest, bytes)
     }
 
+    /// A file, or an empty folder (never a folder's contents).
     fn delete(&self, rel: &str) -> Result<()> {
-        match fs::remove_file(self.path(rel)) {
+        let path = self.path(rel);
+        let result = if path.is_dir() { fs::remove_dir(&path) } else { fs::remove_file(&path) };
+        match result {
             Ok(()) => Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(err).with_context(|| format!("deleting {rel}")),

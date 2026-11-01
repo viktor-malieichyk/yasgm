@@ -496,12 +496,23 @@ impl Session {
         // The pre-authorized download URL avoids auth-header issues on the
         // CDN redirect target.
         let url = item["@microsoft.graph.downloadUrl"].as_str().with_context(|| format!("no download URL for {rel}"))?;
-        let resp = self
-            .ok(&format!("download {rel}"), false, |_| agent().get(url).call())?
-            .with_context(|| format!("{rel} vanished while downloading"))?;
-        let mut bytes = Vec::new();
-        resp.into_reader().read_to_end(&mut bytes).context("reading download stream")?;
-        Ok(Some((bytes, item["eTag"].as_str().unwrap_or_default().to_owned())))
+        // `send` retries the request; a connection that stalls while the
+        // body streams in fails later, here, so that gets its own retries.
+        for attempt in 1..=ATTEMPTS {
+            let resp = self
+                .ok(&format!("download {rel}"), false, |_| agent().get(url).call())?
+                .with_context(|| format!("{rel} vanished while downloading"))?;
+            let mut bytes = Vec::new();
+            match resp.into_reader().read_to_end(&mut bytes) {
+                Ok(_) => return Ok(Some((bytes, item["eTag"].as_str().unwrap_or_default().to_owned()))),
+                Err(err) if attempt < ATTEMPTS => {
+                    eprintln!("download of {rel} broke off ({err}); retrying");
+                    sleep(Duration::from_secs(1 << attempt));
+                }
+                Err(err) => return Err(crate::provider::Offline(format!("download {rel}: {err}")).into()),
+            }
+        }
+        unreachable!("the last attempt returns")
     }
 
     pub fn upload(&self, rel: &str, bytes: &[u8]) -> Result<()> {

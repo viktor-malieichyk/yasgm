@@ -589,17 +589,20 @@ impl Store {
     /// Deletes one game's versions and index from this account's cloud.
     /// Only used after `import_game` copied them elsewhere.
     pub fn delete_game(&self, app_id: u64) -> Result<()> {
-        let Some(index) = self.load_index_from(&*self.primary, app_id)? else {
-            return Ok(());
-        };
-        for version in &index.versions {
-            self.primary.delete(&format!("{}/versions/{}.zip", self.game_base(app_id), version.id))?;
+        if let Some(index) = self.load_index_from(&*self.primary, app_id)? {
+            for version in &index.versions {
+                self.primary.delete(&format!("{}/versions/{}.zip", self.game_base(app_id), version.id))?;
+            }
+            self.primary.delete(&self.index_rel(app_id))?;
         }
-        self.primary.delete(&self.index_rel(app_id))
+        // The emptied folders too, or listings still count the game.
+        self.primary.delete(&format!("{}/versions", self.game_base(app_id)))?;
+        self.primary.delete(&self.game_base(app_id))
     }
 
     /// Removes this account's (now empty) folder from the cloud, best effort.
     pub fn delete_account_folder(&self) {
+        let _ = self.primary.delete(&format!("accounts/{}/games", self.account));
         if let Err(err) = self.primary.delete(&format!("accounts/{}", self.account)) {
             eprintln!("couldn't remove the now-empty folder of account {}: {err:#}", self.account);
         }
@@ -747,6 +750,7 @@ mod tests {
         wrong.delete_game(2).unwrap();
         assert!(wrong.load_index(1).unwrap().is_none());
         assert!(wrong.load_index(2).unwrap().is_none());
+        assert!(wrong.cloud_app_ids().unwrap().is_empty(), "emptied game folders are gone too");
         fs::remove_dir_all(&cloud).ok();
         fs::remove_dir_all(&pending).ok();
     }
