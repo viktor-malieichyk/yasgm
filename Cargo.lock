@@ -3037,6 +3037,7 @@ dependencies = [
  "tray-icon",
  "ureq",
  "url",
+ "windows-sys 0.61.2",
  "winreg",
  "zip",
 ]

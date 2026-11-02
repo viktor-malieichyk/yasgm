@@ -1218,6 +1218,25 @@ Python `main.py`.
   build, the `--json` additions to the CLI, and the frontend can be built
   and unit-tested on the dev machine first.
 
+## No console window on Windows (2026-11-02)
+
+The owner saw a console window with the daemon's log on Windows. Cause:
+autostart's Run value started `yasgm.exe watch --tray` directly, and
+`yasgm.exe` is a console program, so Windows gave it a window for its whole
+life (every other launch path already used `CREATE_NO_WINDOW`). Fix:
+- The Run value now starts the desktop app (a windowed program) with
+  `--start-daemon`: before Tauri starts (so single-instance can't surface a
+  running app's window) it spawns the sidecar's `watch start` with
+  `CREATE_NO_WINDOW` and exits. CLI-only installs keep the old command.
+- `watch --tray` on Windows detaches from a console it owns alone
+  (`GetConsoleProcessList` == 1 → `FreeConsole`), closing a window it was
+  given; a terminal it was started from is left alone. Covers CLI-only
+  installs and old entries (the window may flash once at login).
+- The desktop app rewrites an existing autostart entry on start (Windows),
+  so updating is enough.
+Type-checked for Windows (`cargo xwin check`, both crates); **not yet run
+on Windows**.
+
 ## Roadmap to 1.0 — from the 2026-11-01 interview
 
 Order follows the owner's priority, **reliability first** (D23). Each

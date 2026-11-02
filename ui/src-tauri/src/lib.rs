@@ -511,6 +511,28 @@ async fn install_update(app: AppHandle, pending: State<'_, PendingUpdate>) -> Re
 /// If autostart is on, the user wants the daemon running: start it when it
 /// isn't (no-op otherwise — the daemon lock makes this idempotent). This is
 /// also what restores the daemon after `install_update` stopped it.
+/// `yasgm watch start` from the sidecar next to this executable, with no
+/// console window (it's a console program; this app is a windowed one).
+fn start_daemon_detached() {
+    let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf())) else {
+        return;
+    };
+    let cli = dir.join(if cfg!(windows) { "yasgm.exe" } else { "yasgm" });
+    let mut command = std::process::Command::new(cli);
+    command
+        .args(["watch", "start"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = command.spawn();
+}
+
 async fn ensure_daemon(app: AppHandle) {
     let enabled = run_yasgm(&app, &["autostart", "--json"])
         .await
@@ -519,6 +541,12 @@ async fn ensure_daemon(app: AppHandle) {
         .and_then(|v| v["enabled"].as_bool())
         .unwrap_or(false);
     if enabled {
+        // Rewrites an autostart entry from an older version (which ran the
+        // daemon directly, with a console window) to the windowless form.
+        #[cfg(windows)]
+        if let Err(err) = run_yasgm(&app, &["autostart", "on"]).await {
+            eprintln!("could not refresh the autostart entry: {err}");
+        }
         if let Err(err) = run_yasgm(&app, &["watch", "start"]).await {
             eprintln!("could not start watch daemon: {err}");
         }
@@ -537,6 +565,13 @@ async fn ensure_daemon(app: AppHandle) {
 /// makes a stray duplicate process easy to end up with otherwise.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Login autostart on Windows runs the app this way (see the CLI's
+    // autostart.rs): start the daemon without any window and exit, before
+    // single-instance could hand the launch to (and show) a running app.
+    if std::env::args().any(|arg| arg == "--start-daemon") {
+        start_daemon_detached();
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);

@@ -89,7 +89,16 @@ mod imp {
         let (key, _) = RegKey::predef(HKEY_CURRENT_USER)
             .create_subkey(RUN_KEY)
             .context("opening HKCU Run key")?;
-        let command = format!("\"{}\" watch --tray", exe.display());
+        // `yasgm.exe` is a console program: started from the Run key it gets
+        // a console window showing its log for as long as it runs. The
+        // desktop app is a windowed program; `--start-daemon` makes it
+        // start the daemon without a window and exit. CLI-only installs
+        // fall back to the daemon itself, which then drops its console
+        // (see `daemon::detach_own_console`).
+        let command = match crate::gui::gui_binary() {
+            Some(gui) => format!("\"{}\" --start-daemon", gui.display()),
+            None => format!("\"{}\" watch --tray", exe.display()),
+        };
         key.set_value(VALUE, &command).context("writing Run value")?;
         Ok(format!("registry Run entry set: {command}"))
     }

@@ -383,6 +383,8 @@ pub(crate) fn watch_cmd(args: &[String]) -> Result<()> {
         flag_value(args, "--settle").and_then(|s| s.parse().ok()).unwrap_or(10),
     );
     if flag(args, "--tray") {
+        #[cfg(windows)]
+        detach_own_console();
         #[cfg(any(windows, target_os = "macos"))]
         return crate::tray::tray_main(settle);
         #[cfg(not(any(windows, target_os = "macos")))]
@@ -390,6 +392,24 @@ pub(crate) fn watch_cmd(args: &[String]) -> Result<()> {
     }
     let (control_tx, control_rx) = std::sync::mpsc::channel();
     watch_loop(settle, (control_tx, control_rx), None)
+}
+
+/// The tray daemon lives in the notification area; a console window for
+/// its log is just clutter. Windows gives a console program a window of its
+/// own when nothing else provides one (started from the Run key, or by
+/// double-click); detaching from it closes that window. A console shared
+/// with other processes (a terminal you started it from) is left alone.
+#[cfg(windows)]
+fn detach_own_console() {
+    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    let mut pids = [0u32; 2];
+    // SAFETY: the buffer is valid for its length; both calls only touch
+    // this process's console attachment.
+    unsafe {
+        if GetConsoleProcessList(pids.as_mut_ptr(), pids.len() as u32) == 1 {
+            FreeConsole();
+        }
+    }
 }
 
 /// Stops the running daemon (if any) and waits for its lock to free: a

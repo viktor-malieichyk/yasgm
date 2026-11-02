@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result};
 
 /// The desktop app's executable, if this binary is installed alongside one.
-fn gui_binary() -> Option<PathBuf> {
+pub fn gui_binary() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let names: &[&str] = if cfg!(windows) { &["ui.exe", "YASGM.exe"] } else { &["ui", "YASGM"] };
