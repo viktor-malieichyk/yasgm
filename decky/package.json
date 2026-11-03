@@ -1,6 +1,6 @@
 {
   "name": "yasgm-decky",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "YASGM — game save sync for Steam Deck Gaming Mode",
   "type": "module",
   "private": true,
