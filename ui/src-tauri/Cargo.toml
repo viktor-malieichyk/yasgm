@@ -1,6 +1,6 @@
 [package]
 name = "ui"
-version = "0.2.0"
+version = "0.3.0"
 description = "YASGM management GUI"
 authors = ["YASGM"]
 edition = "2021"
@@ -26,6 +26,8 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-updater = "2"
+dirs = "5"
+base64 = "0.22"
 
 
 # Proc-macro dylibs are built with the build-override profile. Stripping them

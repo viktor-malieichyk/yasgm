@@ -73,6 +73,8 @@ pub struct Config {
     pub games: HashMap<u64, GameConfig>,
     #[serde(default)]
     pub provider: ProviderConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

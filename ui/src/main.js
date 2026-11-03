@@ -41,6 +41,13 @@ let updateAutoToggleEl;
 let updateCheckBtnEl;
 let updateMsgEl;
 
+let accountSelectorEl;
+let accountBtnEl;
+let accountAvatarEl;
+let accountNameEl;
+let accountDropdownEl;
+let versionFooterEl;
+
 let games = [];
 let selectedAppId = null;
 // Sidebar filter: hide games Steam Cloud already syncs.
@@ -806,6 +813,103 @@ async function installUpdate() {
   }
 }
 
+// ---- account selector -----------------------------------------------------
+
+let allUsers = [];
+let activeAccountId = null;
+let avatarCache = {};
+
+async function loadUsers() {
+  try {
+    allUsers = await invoke("list_users");
+  } catch {
+    return;
+  }
+  if (allUsers.length < 2) {
+    accountSelectorEl.classList.add("hidden");
+    if (allUsers.length === 1) {
+      activeAccountId = allUsers[0].account_id;
+    }
+    return;
+  }
+  accountSelectorEl.classList.remove("hidden");
+  const active = allUsers.find((u) => u.active) || allUsers[0];
+  activeAccountId = active.account_id;
+  showActiveUser(active);
+  preloadAvatars();
+}
+
+async function showActiveUser(user) {
+  accountNameEl.textContent = user.persona_name;
+  if (user.has_avatar) {
+    try {
+      if (!avatarCache[user.account_id]) {
+        avatarCache[user.account_id] = await invoke("get_avatar", { accountId: user.account_id });
+      }
+      accountAvatarEl.src = avatarCache[user.account_id] || "";
+    } catch {
+      accountAvatarEl.src = "";
+    }
+  } else {
+    accountAvatarEl.src = "";
+  }
+}
+
+function buildAccountDropdown() {
+  accountDropdownEl.innerHTML = "";
+  for (const u of allUsers) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "account-option" + (u.account_id === activeAccountId ? " active" : "");
+    const img = u.has_avatar && avatarCache[u.account_id]
+      ? `<img class="account-avatar" src="${avatarCache[u.account_id]}" alt="" />`
+      : "";
+    btn.innerHTML = `${img}<span>${u.persona_name}</span>`;
+    btn.addEventListener("click", () => switchAccount(u.account_id));
+    accountDropdownEl.appendChild(btn);
+  }
+}
+
+async function switchAccount(accountId) {
+  if (accountId === activeAccountId) {
+    accountDropdownEl.classList.add("hidden");
+    return;
+  }
+  setStatus("switching account…");
+  try {
+    await invoke("set_account", { accountId });
+    activeAccountId = accountId;
+    const user = allUsers.find((u) => u.account_id === accountId);
+    allUsers.forEach((u) => (u.active = u.account_id === accountId));
+    if (user) showActiveUser(user);
+    buildAccountDropdown();
+    accountDropdownEl.classList.add("hidden");
+    setStatus("account switched — reloading games…");
+    await loadGames();
+    setStatus("");
+  } catch (err) {
+    setStatus(`account switch failed: ${err}`);
+  }
+}
+
+async function preloadAvatars() {
+  for (const u of allUsers) {
+    if (u.has_avatar && !avatarCache[u.account_id]) {
+      try {
+        avatarCache[u.account_id] = await invoke("get_avatar", { accountId: u.account_id });
+      } catch { /* ignore */ }
+    }
+  }
+  buildAccountDropdown();
+}
+
+async function loadVersion() {
+  try {
+    const v = await invoke("get_version");
+    versionFooterEl.textContent = `v${v.version} · ${v.build_date}`;
+  } catch { /* ignore */ }
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   gamesListEl = document.querySelector("#games-list");
   detailEmptyEl = document.querySelector("#detail-empty");
@@ -860,6 +964,12 @@ window.addEventListener("DOMContentLoaded", () => {
   updateAutoToggleEl = document.querySelector("#update-auto-toggle");
   updateCheckBtnEl = document.querySelector("#update-check-btn");
   updateMsgEl = document.querySelector("#update-msg");
+  accountSelectorEl = document.querySelector("#account-selector");
+  accountBtnEl = document.querySelector("#account-btn");
+  accountAvatarEl = document.querySelector("#account-avatar");
+  accountNameEl = document.querySelector("#account-name");
+  accountDropdownEl = document.querySelector("#account-dropdown");
+  versionFooterEl = document.querySelector("#version-footer");
 
   saveBtnEl.addEventListener("click", saveSelectedGame);
   resetBtnEl.addEventListener("click", resetSelectedGame);
@@ -925,8 +1035,16 @@ window.addEventListener("DOMContentLoaded", () => {
     renderGamesList();
   });
 
+  accountBtnEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    accountDropdownEl.classList.toggle("hidden");
+  });
+  document.addEventListener("click", () => accountDropdownEl.classList.add("hidden"));
+
   loadTheme();
   loadAccentColor();
+  loadVersion();
+  loadUsers();
   loadGames().then(loadIcons);
   loadCloudGames();
   loadUpdateSettings();

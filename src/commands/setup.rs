@@ -6,6 +6,7 @@ use anyhow::{Context, Result, ensure};
 use crate::args::*;
 use crate::config;
 use crate::ctx::*;
+use crate::steam;
 use crate::{autostart, lock, onedrive};
 
 pub(crate) fn auth(args: &[String]) -> Result<()> {
@@ -254,5 +255,50 @@ pub(crate) fn autostart_cmd(args: &[String]) -> Result<()> {
         }
         Some(other) => anyhow::bail!("usage: yasgm autostart [on|off|status] (got {other:?})"),
     }
+    Ok(())
+}
+
+pub(crate) fn users_cmd() -> Result<()> {
+    let root = steam::find_steam_root().context("Steam installation not found")?;
+    let users = steam::users(&root);
+    let cfg = config::Config::load();
+    let current = steam::current_account(&root);
+    let arr: Vec<serde_json::Value> = users
+        .iter()
+        .map(|u| {
+            let is_active = if cfg.account.is_some() {
+                cfg.account.as_deref() == Some(u.account_id.as_str())
+            } else {
+                current.as_deref() == Some(u.account_id.as_str())
+            };
+            serde_json::json!({
+                "account_id": u.account_id,
+                "steam_id64": u.steam_id64,
+                "persona_name": u.persona_name,
+                "has_avatar": u.avatar_path.is_some(),
+                "active": is_active,
+            })
+        })
+        .collect();
+    println!("{}", serde_json::to_string_pretty(&arr)?);
+    Ok(())
+}
+
+pub(crate) fn set_account_cmd(args: &[String]) -> Result<()> {
+    let id = positionals(args).into_iter().next()
+        .context("usage: yasgm set-account <account-id>")?;
+    let root = steam::find_steam_root().context("Steam installation not found")?;
+    let ids = steam::account_ids(&root);
+    ensure!(ids.contains(&id), "account {id} not found in Steam userdata");
+    let mut cfg = config::Config::load();
+    cfg.account = Some(id.clone());
+    cfg.save()?;
+    let users = steam::users(&root);
+    let name = users
+        .iter()
+        .find(|u| u.account_id == id)
+        .map(|u| u.persona_name.as_str())
+        .unwrap_or(&id);
+    println!("active account set to {name} ({id})");
     Ok(())
 }

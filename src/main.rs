@@ -70,6 +70,8 @@ fn main() -> Result<()> {
         Some("unpin") => pin_cmd(&args, false),
         Some("rm") => rm_cmd(&args),
         Some("verify-update") => verify_update_cmd(&args),
+        Some("users") => users_cmd(),
+        Some("set-account") => set_account_cmd(&args),
         Some("selftest") => selftest(),
         Some(other) => {
             eprintln!(
@@ -84,6 +86,7 @@ fn main() -> Result<()> {
                  versions [appid] [--json]\n  restore <appid> [--version <id>] [--dry-run]\n  \
                  config [--json | <appid> --mode auto|sync|backup|off --keep N|default | --clear]\n  \
                  icons [appid...] [--offline] [--json] [--embed]\n  gui\n  \
+                 users\n  set-account <account-id>\n  \
                  pin <appid> <version-id>\n  unpin <appid> <version-id>\n  \
                  rm <appid> <version-id>"
             );

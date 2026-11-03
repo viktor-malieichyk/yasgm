@@ -1,6 +1,7 @@
 //! Steam library discovery: locate the Steam root, enumerate libraries from
 //! libraryfolders.vdf, read appmanifest_*.acf, and detect Steam Cloud usage.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -225,6 +226,311 @@ pub fn account_ids(root: &Path) -> Vec<String> {
     }
     ids.sort();
     ids
+}
+
+/// App IDs that have Steam Cloud enabled according to `appinfo.vdf`.
+///
+/// Parses the binary v29 `appcache/appinfo.vdf` file to find apps whose
+/// `ufs` (User File Storage) section has a non-zero `quota` or
+/// `maxnumfiles`, which means Steam Cloud is configured for that app.
+/// Returns an empty set on any parse failure — callers fall back to the
+/// manifest flag and the userdata heuristic.
+pub fn appinfo_cloud_apps(root: &Path) -> HashSet<u64> {
+    match appinfo_cloud_apps_inner(root) {
+        Ok(set) => set,
+        Err(err) => {
+            eprintln!("warning: appinfo.vdf parse: {err}");
+            HashSet::new()
+        }
+    }
+}
+
+fn appinfo_cloud_apps_inner(root: &Path) -> Result<HashSet<u64>> {
+    let data = fs::read(root.join("appcache/appinfo.vdf"))
+        .context("reading appinfo.vdf")?;
+    ensure_len(&data, 16)?;
+
+    let magic = u32_le(&data, 0);
+    if magic >> 8 != 0x07_5644 {
+        anyhow::bail!("unsupported appinfo.vdf magic 0x{magic:08x}");
+    }
+
+    let st_offset = u64_le(&data, 8) as usize;
+    ensure_len(&data, st_offset + 4)?;
+    let st_count = u32_le(&data, st_offset) as usize;
+
+    let strings = read_string_table(&data, st_offset + 4, st_count)?;
+
+    let idx_ufs = find_str_index(&strings, "ufs");
+    let idx_quota = find_str_index(&strings, "quota");
+    let idx_maxnumfiles = find_str_index(&strings, "maxnumfiles");
+
+    if idx_ufs.is_none() {
+        return Ok(HashSet::new());
+    }
+    let idx_ufs = idx_ufs.unwrap() as u32;
+
+    let mut cloud_apps = HashSet::new();
+    let mut pos = 16;
+
+    while pos + 8 <= st_offset {
+        let app_id = u32_le(&data, pos) as u64;
+        if app_id == 0 {
+            break;
+        }
+        pos += 4;
+        let size = u32_le(&data, pos) as usize;
+        pos += 4;
+        let entry_end = pos + size;
+
+        let vdf_start = pos + 64;
+        if vdf_start < entry_end {
+            if scan_ufs_cloud(&data[vdf_start..entry_end], idx_ufs, idx_quota, idx_maxnumfiles) {
+                cloud_apps.insert(app_id);
+            }
+        }
+        pos = entry_end;
+    }
+    Ok(cloud_apps)
+}
+
+const BV_SUBTREE: u8 = 0x00;
+const BV_STRING: u8 = 0x01;
+const BV_INT32: u8 = 0x02;
+const BV_FLOAT: u8 = 0x03;
+const BV_COLOR: u8 = 0x06;
+const BV_UINT64: u8 = 0x07;
+const BV_END: u8 = 0x08;
+
+fn scan_ufs_cloud(
+    data: &[u8],
+    idx_ufs: u32,
+    idx_quota: Option<usize>,
+    idx_maxnumfiles: Option<usize>,
+) -> bool {
+    let mut pos = 0;
+    scan_ufs_recursive(data, &mut pos, idx_ufs, idx_quota, idx_maxnumfiles, 0)
+}
+
+fn scan_ufs_recursive(
+    data: &[u8],
+    pos: &mut usize,
+    idx_ufs: u32,
+    idx_quota: Option<usize>,
+    idx_maxnumfiles: Option<usize>,
+    depth: u8,
+) -> bool {
+    if depth > 15 {
+        return false;
+    }
+    while *pos + 5 <= data.len() {
+        let tb = data[*pos];
+        *pos += 1;
+        if tb == BV_END {
+            return false;
+        }
+        if *pos + 4 > data.len() {
+            return false;
+        }
+        let key_idx = u32_le(data, *pos);
+        *pos += 4;
+
+        match tb {
+            BV_SUBTREE => {
+                if key_idx == idx_ufs {
+                    return check_ufs_contents(data, pos, idx_quota, idx_maxnumfiles);
+                }
+                if scan_ufs_recursive(data, pos, idx_ufs, idx_quota, idx_maxnumfiles, depth + 1) {
+                    return true;
+                }
+            }
+            BV_STRING => {
+                skip_cstring(data, pos);
+            }
+            BV_INT32 | BV_FLOAT | BV_COLOR => {
+                *pos += 4;
+            }
+            BV_UINT64 => {
+                *pos += 8;
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+fn check_ufs_contents(
+    data: &[u8],
+    pos: &mut usize,
+    idx_quota: Option<usize>,
+    idx_maxnumfiles: Option<usize>,
+) -> bool {
+    let mut found = false;
+    while *pos + 5 <= data.len() {
+        let tb = data[*pos];
+        *pos += 1;
+        if tb == BV_END {
+            return found;
+        }
+        if *pos + 4 > data.len() {
+            return found;
+        }
+        let key_idx = u32_le(data, *pos) as usize;
+        *pos += 4;
+
+        match tb {
+            BV_SUBTREE => {
+                skip_subtree(data, pos);
+            }
+            BV_INT32 | BV_FLOAT | BV_COLOR => {
+                if *pos + 4 <= data.len() {
+                    let val = u32_le(data, *pos);
+                    if val > 0 && (Some(key_idx) == idx_quota || Some(key_idx) == idx_maxnumfiles) {
+                        found = true;
+                    }
+                }
+                *pos += 4;
+            }
+            BV_UINT64 => {
+                *pos += 8;
+            }
+            BV_STRING => {
+                skip_cstring(data, pos);
+            }
+            _ => return found,
+        }
+    }
+    found
+}
+
+fn skip_subtree(data: &[u8], pos: &mut usize) {
+    let mut depth: u32 = 1;
+    while *pos < data.len() && depth > 0 {
+        let tb = data[*pos];
+        *pos += 1;
+        if tb == BV_END {
+            depth -= 1;
+            continue;
+        }
+        *pos += 4;
+        match tb {
+            BV_SUBTREE => depth += 1,
+            BV_STRING => skip_cstring(data, pos),
+            BV_INT32 | BV_FLOAT | BV_COLOR => *pos += 4,
+            BV_UINT64 => *pos += 8,
+            _ => return,
+        }
+    }
+}
+
+fn skip_cstring(data: &[u8], pos: &mut usize) {
+    while *pos < data.len() {
+        let b = data[*pos];
+        *pos += 1;
+        if b == 0 {
+            return;
+        }
+    }
+}
+
+fn u32_le(data: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]])
+}
+
+fn u64_le(data: &[u8], offset: usize) -> u64 {
+    u64::from_le_bytes([
+        data[offset], data[offset + 1], data[offset + 2], data[offset + 3],
+        data[offset + 4], data[offset + 5], data[offset + 6], data[offset + 7],
+    ])
+}
+
+fn ensure_len(data: &[u8], n: usize) -> Result<()> {
+    anyhow::ensure!(data.len() >= n, "appinfo.vdf too short ({} < {n})", data.len());
+    Ok(())
+}
+
+fn read_string_table(data: &[u8], start: usize, count: usize) -> Result<Vec<String>> {
+    let mut strings = Vec::with_capacity(count.min(65536));
+    let mut pos = start;
+    for _ in 0..count {
+        let end = memchr_zero(data, pos).context("unterminated string in table")?;
+        strings.push(String::from_utf8_lossy(&data[pos..end]).into_owned());
+        pos = end + 1;
+    }
+    Ok(strings)
+}
+
+fn memchr_zero(data: &[u8], start: usize) -> Option<usize> {
+    data[start..].iter().position(|&b| b == 0).map(|i| start + i)
+}
+
+fn find_str_index(strings: &[String], needle: &str) -> Option<usize> {
+    strings.iter().position(|s| s == needle)
+}
+
+#[derive(Debug)]
+pub struct SteamUser {
+    pub account_id: String,
+    pub steam_id64: String,
+    pub persona_name: String,
+    pub avatar_path: Option<PathBuf>,
+}
+
+/// Discover all Steam users on this machine by cross-referencing the
+/// `userdata/` account directories with `config/loginusers.vdf` (which
+/// carries persona names) and `config/avatarcache/` (profile images).
+pub fn users(root: &Path) -> Vec<SteamUser> {
+    let ids = account_ids(root);
+    let login_users = read_login_users(root);
+    let mut out = Vec::new();
+    for id_str in &ids {
+        let id3: u64 = match id_str.parse() {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        let id64 = id3 + STEAMID64_BASE;
+        let id64_str = id64.to_string();
+
+        let persona = login_users
+            .get(&id64_str)
+            .cloned()
+            .unwrap_or_else(|| id_str.clone());
+
+        let avatar = root.join(format!("config/avatarcache/{id64_str}.png"));
+        let avatar_path = if avatar.is_file() { Some(avatar) } else { None };
+
+        out.push(SteamUser {
+            account_id: id_str.clone(),
+            steam_id64: id64_str,
+            persona_name: persona,
+            avatar_path,
+        });
+    }
+    out
+}
+
+fn read_login_users(root: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let path = root.join("config/loginusers.vdf");
+    let text = match fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return map,
+    };
+    let doc = match vdf::parse(&text) {
+        Ok(d) => d,
+        Err(_) => return map,
+    };
+    let Some(users_obj) = vdf::get_obj(&doc, "users") else {
+        return map;
+    };
+    for (steam_id64, value) in users_obj {
+        if let Some(user) = value.as_obj() {
+            if let Some(name) = vdf::get_str(user, "personaname") {
+                map.insert(steam_id64.clone(), name.to_owned());
+            }
+        }
+    }
+    map
 }
 
 #[cfg(test)]

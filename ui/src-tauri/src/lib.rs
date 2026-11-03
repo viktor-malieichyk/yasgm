@@ -231,6 +231,82 @@ fn get_accent_color() -> serde_json::Value {
     serde_json::json!({"accent": accent, "text": "#ffffff"})
 }
 
+// ---- users + version --------------------------------------------------
+
+#[tauri::command]
+async fn list_users(app: AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let stdout = run_yasgm(&app, &["users"]).await?;
+    serde_json::from_str(stdout.trim()).map_err(|err| format!("parsing yasgm output: {err}"))
+}
+
+#[tauri::command]
+async fn set_account(app: AppHandle, account_id: String) -> Result<String, String> {
+    run_yasgm(&app, &["set-account", &account_id]).await
+}
+
+#[tauri::command]
+async fn get_avatar(app: AppHandle, account_id: String) -> Result<Option<String>, String> {
+    let stdout = run_yasgm(&app, &["users"]).await?;
+    let users: Vec<serde_json::Value> =
+        serde_json::from_str(stdout.trim()).map_err(|err| format!("parsing yasgm output: {err}"))?;
+    let user = users
+        .iter()
+        .find(|u| u["account_id"].as_str() == Some(account_id.as_str()));
+    let Some(user) = user else {
+        return Ok(None);
+    };
+    if !user["has_avatar"].as_bool().unwrap_or(false) {
+        return Ok(None);
+    }
+    let steam_id64 = user["steam_id64"]
+        .as_str()
+        .ok_or("missing steam_id64")?;
+    let avatar = find_avatar_path(steam_id64);
+    match avatar {
+        Some(path) => {
+            let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+            use base64::Engine;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+            Ok(Some(format!("data:image/png;base64,{encoded}")))
+        }
+        None => Ok(None),
+    }
+}
+
+fn find_avatar_path(steam_id64: &str) -> Option<std::path::PathBuf> {
+    let home = dirs::home_dir()?;
+    let candidates: Vec<std::path::PathBuf> = if cfg!(target_os = "macos") {
+        vec![home.join("Library/Application Support/Steam")]
+    } else if cfg!(target_os = "windows") {
+        let mut v = Vec::new();
+        if let Ok(pf) = std::env::var("ProgramFiles(x86)") {
+            v.push(std::path::PathBuf::from(pf).join("Steam"));
+        }
+        v.push(std::path::PathBuf::from(r"C:\Program Files (x86)\Steam"));
+        v
+    } else {
+        vec![
+            home.join(".local/share/Steam"),
+            home.join(".steam/steam"),
+        ]
+    };
+    for root in candidates {
+        let avatar = root.join(format!("config/avatarcache/{steam_id64}.png"));
+        if avatar.is_file() {
+            return Some(avatar);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+fn get_version() -> serde_json::Value {
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "build_date": env!("YASGM_BUILD_DATE"),
+    })
+}
+
 // ---- settings: cloud provider + autostart ----------------------------
 
 /// `{"type": "onedrive"}` or `{"type": "local", "path": "..."}` (see
@@ -497,7 +573,11 @@ pub fn run() {
             get_accent_color,
             app_version,
             check_update,
-            install_update
+            install_update,
+            list_users,
+            set_account,
+            get_avatar,
+            get_version
         ])
         .setup(|app| {
             let show_item = MenuItem::with_id(app, "show", "Show YASGM", true, None::<&str>)?;

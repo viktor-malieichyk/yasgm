@@ -1,8 +1,8 @@
 //! `Ctx`: what the game-facing commands work from (manifest, Steam library,
 //! signed-in account), and building the cloud `Store`.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
@@ -20,6 +20,7 @@ pub(crate) struct Ctx {
     pub(crate) games: Vec<steam::InstalledGame>,
     pub(crate) account: String,
     pub(crate) os: Os,
+    pub(crate) appinfo_cloud: HashSet<u64>,
 }
 
 /// The union of all manifest entries sharing one Steam AppID (some games have
@@ -29,14 +30,26 @@ pub(crate) struct MergedGame {
     pub(crate) cloud_steam: bool,
 }
 
+fn resolve_account(root: &Path) -> Result<String> {
+    let cfg = config::Config::load();
+    let ids = steam::account_ids(root);
+    if let Some(selected) = &cfg.account {
+        if ids.contains(selected) {
+            return Ok(selected.clone());
+        }
+    }
+    steam::current_account(root).context("no Steam account found in userdata")
+}
+
 pub(crate) fn load_ctx() -> Result<Ctx> {
     let manifest = manifest::load()?;
     let by_app_id = manifest::steam_index(&manifest);
     let root = steam::find_steam_root().context("Steam installation not found")?;
     let libraries = steam::libraries(&root)?;
     let games = steam::installed_games(&libraries)?;
-    let account = steam::current_account(&root).context("no Steam account found in userdata")?;
-    Ok(Ctx { manifest, by_app_id, root, libraries, games, account, os: Os::current() })
+    let account = resolve_account(&root)?;
+    let appinfo_cloud = steam::appinfo_cloud_apps(&root);
+    Ok(Ctx { manifest, by_app_id, root, libraries, games, account, os: Os::current(), appinfo_cloud })
 }
 
 impl Ctx {
@@ -56,13 +69,18 @@ impl Ctx {
 
     /// Steam Cloud "backup-only" auto-detection (D2).
     pub(crate) fn auto_backup_only(&self, app_id: u64, merged: &MergedGame) -> bool {
-        merged.cloud_steam || steam::steam_cloud_active(&self.root, app_id)
+        merged.cloud_steam
+            || self.appinfo_cloud.contains(&app_id)
+            || steam::steam_cloud_active(&self.root, app_id)
     }
 
-    /// Does Steam itself already sync this game's saves (manifest flag or
-    /// Steam's own userdata)? Independent of the user's mode setting.
+    /// Does Steam itself already sync this game's saves (manifest flag,
+    /// appinfo.vdf UFS section, or Steam's own userdata)? Independent of
+    /// the user's mode setting.
     pub(crate) fn has_steam_cloud(&self, app_id: u64) -> bool {
-        self.merged_game(app_id).is_some_and(|m| m.cloud_steam) || steam::steam_cloud_active(&self.root, app_id)
+        self.merged_game(app_id).is_some_and(|m| m.cloud_steam)
+            || self.appinfo_cloud.contains(&app_id)
+            || steam::steam_cloud_active(&self.root, app_id)
     }
 
     pub(crate) fn cloud_store(&self) -> Result<Store> {
@@ -130,7 +148,7 @@ pub(crate) const NOT_CONNECTED: &str = "no cloud provider connected — sign in 
 /// that only touch cloud versions).
 pub(crate) fn light_store() -> Result<(String, Store)> {
     let root = steam::find_steam_root().context("Steam installation not found")?;
-    let account = steam::current_account(&root).context("no Steam account found in userdata")?;
+    let account = resolve_account(&root)?;
     let store = build_store(account.clone(), &config::Config::load())?;
     Ok((account, store))
 }
