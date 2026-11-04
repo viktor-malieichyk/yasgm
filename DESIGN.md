@@ -47,6 +47,17 @@ Steam games only; no Proton/CrossOver on Mac in scope).
 | D29 | Game sources | Steam + **GOG Galaxy and Epic (Windows)** + **Heroic (Deck/Linux)** + **emulators**: known emulators and EmuDeck layouts detected automatically, **saves and save states** synced. Unknown games stay **hidden by default** (an Ignored filter shows them). |
 | D30 | Manual fixes | A game's save folder can be **picked in the UI** (writes the local override per OS); per-game **exclude** patterns for files/folders. No upstream PCGamingWiki submission flow. |
 | D31 | Working mode | Owner is **hands-on**: plans reviewed before work. Commits on master; pushes and **releases only when the owner asks**. Device testing: the steamac VM, SSH to Windows (owner enables OpenSSH), and hand-run checklists on the real Deck/Ally. |
+| D32 | Multi-user: what 'active' means | (2026-11-04) The **active user** is whose saves are on disk (`local_owner`). It **follows the Steam login** (`ActiveUser`, else the most recent login); a **Make active** action overrides it, **Follow Steam login** returns to automatic. Selecting a user in the UI only **views** their data. |
+| D33 | Multi-user: switching | Becoming active **swaps saves**: sync the old user's saves to their cloud and a local per-user cache, then restore the new user's latest. Games where the new user has none: **ask per game** (start fresh / keep). Switches **wait until no game runs**; offline they use the cache, the rest finishes online. Steam Cloud (backup-only) games are never swapped. |
+| D34 | Multi-user: per-user sync | A per-user **'sync on this device'** toggle; a disabled user's saves are never uploaded or downloaded here (kept only in the local cache). Both accounts are the owner's own. |
+| D35 | Window layout | **Sidebar only**: user badge (avatar, persona name, account id, sync state) at the top of the sidebar, Settings at its bottom; update banner across the content column on **every** screen, with release notes; **Install** next to **Check now** in Settings. |
+| D36 | Controller support | Designed in now (ROG Ally): gamepad navigation (Gamepad API) and a layout that works on a 7" 1080p screen. The user badge/switcher is in the **Deck plugin** too. |
+| D37 | EmuDeck saves | Sync EmuDeck's `Emulation/saves/<emulator>/<kind>` (saves **and** states), reading/writing through EmuDeck's links; **one entry per emulator**; works between Windows and Linux (Dolphin/Primehack `states` ↔ `StateSaves` mapped). Devices: Ally (Windows), Deck (SD card). |
+| D38 | EmuDeck storage | Emulator saves are **shared** between Steam users: `shared/emulators/<id>/` in the cloud, never swapped. xemu (multi-GB disk image) off by default. |
+| D39 | Game-folder sync | Make a Steam game's install folder identical between devices (Windows, Ally, Deck under Proton only) for mods: metadata-only manifests, **user picks the direction**, deletions always confirmed, **refused unless Steam build ids match**, Steam's own files untouched, warn above 500 MB. |
+| D40 | Game-folder transport | **Direct over the LAN, cloud fallback**. Devices signed into the same cloud **trust each other** (keys published in the app folder). |
+| D41 | Game-folder sync timing | Planned now; **built only when the owner says**. |
+| D42 | Implementation process | Planned (and finally reviewed) by an advanced model; implemented by a cheaper worker model the owner picks. Plan: `docs/plans/2026-11-04-users-emudeck-foldersync.md`. |
 
 ## Open questions
 
@@ -1217,6 +1228,17 @@ Python `main.py`.
   Linux/SteamOS hardware for real validation, but scaffolding, the musl
   build, the `--json` additions to the CLI, and the frontend can be built
   and unit-tested on the dev machine first.
+
+## Next features (planned 2026-11-04)
+
+From an owner interview (D32–D42): **A** multi-user (active user follows
+the Steam login, swapping saves; manual override; per-user sync toggle;
+user badge) + sidebar redesign + controller support + update banner
+everywhere; **B** EmuDeck emulator saves between Windows and Linux; **C**
+game-folder sync for mods (planned, built later). The detailed plan, with
+tasks, tests and a review checklist, is
+`docs/plans/2026-11-04-users-emudeck-foldersync.md`. These come before the
+Roadmap milestones below (the owner's latest priority).
 
 ## No console window on Windows (2026-11-02)
 
